@@ -1,5 +1,6 @@
 import { setButtonBusy } from '../components/bpm-button';
 import { planAutomix, type BarPreference, type MixTrack } from './automix';
+import { copyWithTransitions, type CopyDestination, type CopyRange, type CopyResult } from './copy';
 import { getCurrentPlaylistUri } from './current-uri';
 import { isMixEnabled, pairKey, resetCustomTransition, saveCustomTransition } from './mix';
 import {
@@ -333,6 +334,56 @@ export async function previewAutomix(preference: BarPreference = 'auto', pins: A
       });
       console.table(table);
       return table;
+   } finally {
+      setButtonBusy(null);
+   }
+}
+
+const COPY = { prefix: 'Copy with transitions' };
+
+/** The current playlist and its rows, if there's anything to copy; otherwise null, after saying why. */
+export async function copySource(): Promise<{ uri: string; items: PlaylistItem[] } | null> {
+   const uri = getCurrentPlaylistUri();
+   if (!uri) {
+      notify(COPY, 'open a playlist first', true);
+      return null;
+   }
+   const items = await getContents(uri);
+   if (items.length === 0) {
+      notify(COPY, 'this playlist is empty', true);
+      return null;
+   }
+   return { uri, items };
+}
+
+/**
+ * Copy part or all of a playlist, with its hand-edited transitions, and open the result.
+ * Resolves to the outcome, or null when the copy failed (the user has been told).
+ */
+export async function copyPlaylistPart(
+   sourceUri: string,
+   range: CopyRange,
+   destination: CopyDestination,
+): Promise<CopyResult | null> {
+   try {
+      notify(COPY, 'copying tracks…');
+      setButtonBusy('0%');
+      const result = await copyWithTransitions(sourceUri, range, destination, busyPercent);
+
+      const tracks = result.tracks === 1 ? '1 track' : `${result.tracks} tracks`;
+      const parts = [`copied ${tracks} · ${result.copied}/${result.transitions} transitions`];
+      if (result.speedResets.length > 0) parts.push(`${result.speedResets.length} back at normal speed`);
+      if (result.waitingForSpeed > 0) parts.push(`${result.waitingForSpeed} transitions wait for their speed`);
+      if (result.failed > 0) parts.push(`${result.failed} transitions didn't save (see console)`);
+      notify(COPY, parts.join(' · '), result.failed > 0);
+
+      if (result.speedResets.length > 0) console.table(result.speedResets);
+      Spicetify.Platform.History.push(`/playlist/${result.uri.split(':').pop()}`);
+      return result;
+   } catch (err) {
+      console.error('Copy with transitions failed:', err);
+      notify(COPY, `failed to copy: ${err instanceof Error ? err.message : 'see console'}`, true);
+      return null;
    } finally {
       setButtonBusy(null);
    }

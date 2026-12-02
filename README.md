@@ -44,6 +44,21 @@ The BPM and key values are the ones Spotify shows in a playlist's **BPM** and **
 columns, including any tempo change made to a track in the mobile app. The columns don't
 need to be visible.
 
+## Copy with transitions
+
+**Copy with transitions** copies a whole playlist, or a range of it, together with the
+transitions you set between its tracks in Spotify's mix editor. Pick the first and last
+track to copy, then either **To a new playlist** (created next to the original) or **Into
+another playlist** (added at the end of one you can edit). The destination gets mix mode
+turned on.
+
+Tracks whose speed was changed in the mobile app can't keep that speed: Spotify gives the
+desktop client no way to set it (its own *Duplicate* button refuses such playlists). The copy
+plays them at normal speed and shows a list of them afterwards: sped up or slowed down, by how
+much and the BPM before and after. The transitions into and out of them are copied for the
+original speed, so they play automatic until you set exactly that speed again in the mobile
+app.
+
 ## Mixed playtime
 
 Spotify's header playtime adds up full track lengths, even on a playlist with **mix** mode

@@ -63,6 +63,43 @@ export async function getTrackData(
    items: PlaylistItem[],
    onProgress?: (done: number, total: number) => void,
 ): Promise<Map<string, TrackData>> {
+   const attributes = await fetchAttributes(items, onProgress);
+
+   const map = new Map<string, TrackData>();
+   for (const item of items) {
+      const data = attributes.get(item.uri);
+      if (!data || map.has(item.uri)) continue;
+
+      const tempo = tempoOf(data);
+      const bpm = tempo === null ? null : Math.round(tempo * itemSpeed(item));
+      const camelotKey = asCamelotCode(data.key?.camelotKey?.value);
+      if (bpm !== null || camelotKey !== null) map.set(item.uri, { bpm, camelotKey });
+   }
+   return map;
+}
+
+/**
+ * Each track's own tempo, unrounded and before any row speed: what the BPM column would show
+ * at normal speed. Keyed by track uri; tracks without one are absent.
+ */
+export async function getTempos(items: PlaylistItem[]): Promise<Map<string, number>> {
+   const tempos = new Map<string, number>();
+   for (const [uri, data] of await fetchAttributes(items)) {
+      const tempo = tempoOf(data);
+      if (tempo !== null) tempos.set(uri, tempo);
+   }
+   return tempos;
+}
+
+function tempoOf(data: AudioAttributes): number | null {
+   return typeof data.bpm === 'number' && Number.isFinite(data.bpm) && data.bpm > 0 ? data.bpm : null;
+}
+
+/** The raw `AUDIO_ATTRIBUTES_V2` extension for every track in `items`, keyed by track uri. */
+async function fetchAttributes(
+   items: PlaylistItem[],
+   onProgress?: (done: number, total: number) => void,
+): Promise<Map<string, AudioAttributes>> {
    const api = getMetadataExtensionsAPI();
    const uris = [...new Set(items.map((item) => item.uri).filter((uri) => uri.startsWith('spotify:track:')))];
    const attributes = new Map<string, AudioAttributes>();
@@ -77,17 +114,5 @@ export async function getTrackData(
       done += batch.length;
       onProgress?.(done, uris.length);
    }
-
-   const map = new Map<string, TrackData>();
-   for (const item of items) {
-      const data = attributes.get(item.uri);
-      if (!data || map.has(item.uri)) continue;
-
-      const bpm = typeof data.bpm === 'number' && Number.isFinite(data.bpm) && data.bpm > 0
-         ? Math.round(data.bpm * itemSpeed(item))
-         : null;
-      const camelotKey = asCamelotCode(data.key?.camelotKey?.value);
-      if (bpm !== null || camelotKey !== null) map.set(item.uri, { bpm, camelotKey });
-   }
-   return map;
+   return attributes;
 }

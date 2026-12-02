@@ -31,6 +31,22 @@ interface Transition {
    preset?: Preset;
 }
 
+/**
+ * A transition as the client decodes it from a row: the overlap carries the row ids, track
+ * uris and row speeds it was saved for, next to the timing. Other fields (preset overrides,
+ * flags) are passed through untouched when copying.
+ */
+export interface StoredTransition extends Transition {
+   overlap?: Overlap & {
+      trackARowId?: string;
+      trackBRowId?: string;
+      itemSpeedA?: number;
+      itemSpeedB?: number;
+      [key: string]: unknown;
+   };
+   [key: string]: unknown;
+}
+
 /** A transition style (EQ / filter / volume curves), by Spotify's numeric id. */
 interface Preset {
    id?: number;
@@ -103,20 +119,36 @@ function durationOf(item: PlaylistItem): number {
    return (typeof duration === 'number' ? duration : duration?.milliseconds) ?? 0;
 }
 
+type Row = { uri: string; uid: string; formatListAttributes?: unknown };
+
+/**
+ * The hand-edited transition from row A into row B, or null when the pair is automatic.
+ * The client discards a stored transition whose track uris or row speeds don't match.
+ */
+export async function getCustomTransition(playlistUri: string, a: Row, b: Omit<Row, 'uid'>): Promise<StoredTransition | null> {
+   const transition: StoredTransition | null = await Spicetify.Platform.PlaylistMixingAPI
+      // Without B's speed the client assumes 1 and ignores a transition into a sped-up row.
+      .getCustomTransitionForTrackPair(playlistUri, a.uri, b.uri, {
+         trackAUid: a.uid,
+         itemSpeedA: itemSpeed(a),
+         itemSpeedB: itemSpeed(b),
+      })
+      .catch(() => null);
+   return transition?.overlap ? transition : null;
+}
+
 async function lookupTransition(
    playlistUri: string,
    a: PlaylistItem,
    b: PlaylistItem,
 ): Promise<{ overlap: Overlap | null; custom: boolean }> {
-   const api = Spicetify.Platform.PlaylistMixingAPI;
-   // Without B's speed the client assumes 1 and ignores a transition into a sped-up row.
-   const speeds = { itemSpeedA: itemSpeed(a), itemSpeedB: itemSpeed(b) };
-   const custom: Transition | null = await api
-      .getCustomTransitionForTrackPair(playlistUri, a.uri, b.uri, { trackAUid: a.uid, ...speeds })
-      .catch(() => null);
+   const custom = await getCustomTransition(playlistUri, a, b);
    if (custom?.overlap) return { overlap: custom.overlap, custom: true };
 
-   const auto: Transition | null = await api.getAutoTransitionForTrackPair(a.uri, b.uri, speeds).catch(() => null);
+   const speeds = { itemSpeedA: itemSpeed(a), itemSpeedB: itemSpeed(b) };
+   const auto: Transition | null = await Spicetify.Platform.PlaylistMixingAPI
+      .getAutoTransitionForTrackPair(a.uri, b.uri, speeds)
+      .catch(() => null);
    return { overlap: auto?.overlap ?? null, custom: false };
 }
 
@@ -213,9 +245,7 @@ export async function saveCustomTransition(
    const api = Spicetify.Platform.PlaylistMixingAPI;
    const speeds = { itemSpeedA: itemSpeed(a), itemSpeedB: itemSpeed(b) };
    const auto: Transition | null = await api.getAutoTransitionForTrackPair(a.uri, b.uri, speeds).catch(() => null);
-   const stored: Transition | null = await api
-      .getCustomTransitionForTrackPair(playlistUri, a.uri, b.uri, { trackAUid: a.uid, ...speeds })
-      .catch(() => null);
+   const stored = await getCustomTransition(playlistUri, a, b);
 
    const transition = {
       ...auto,
@@ -249,17 +279,62 @@ export async function resetCustomTransition(
    a: { uri: string; uid: string; formatListAttributes?: unknown },
    b: { uri: string; formatListAttributes?: unknown },
 ): Promise<boolean> {
-   const api = Spicetify.Platform.PlaylistMixingAPI;
-   const stored: Transition | null = await api
-      .getCustomTransitionForTrackPair(playlistUri, a.uri, b.uri, {
-         trackAUid: a.uid,
-         itemSpeedA: itemSpeed(a),
-         itemSpeedB: itemSpeed(b),
-      })
-      .catch(() => null);
-   if (!stored?.overlap) return false;
+   if (!(await getCustomTransition(playlistUri, a, b))) return false;
 
    // The editor's "auto" mode saves exactly this: no transition at all.
-   await api.setTransitionForTrack(playlistUri, a.uid, undefined);
+   await Spicetify.Platform.PlaylistMixingAPI.setTransitionForTrack(playlistUri, a.uid, undefined);
    return true;
+}
+
+/**
+ * Store a transition read from another playlist (see `getCustomTransition`) on row A here,
+ * pointed at this playlist's rows A and B. The client's own "Duplicate" does the same for a
+ * mixed playlist. It keeps the speeds it was made for: where a row here plays at another
+ * speed, the client ignores it until the row is set to that speed.
+ */
+export async function copyCustomTransition(
+   playlistUri: string,
+   a: { uid: string; formatListAttributes?: unknown },
+   b: { uid: string; formatListAttributes?: unknown },
+   transition: StoredTransition,
+): Promise<void> {
+   const copy: StoredTransition = {
+      ...transition,
+      overlap: {
+         ...transition.overlap,
+         trackARowId: a.uid,
+         trackBRowId: b.uid,
+      },
+   };
+   await Spicetify.Platform.PlaylistMixingAPI.setTransitionForTrack(playlistUri, a.uid, copy);
+}
+
+/**
+ * Whether a playlist can hold hand-edited transitions: mix on, and not limited to automatic
+ * transitions (`mix-type: only-auto`).
+ */
+async function acceptsCustomTransitions(uri: string): Promise<boolean> {
+   try {
+      const attributes = (await Spicetify.Platform.PlaylistAPI.getMetadata(uri))?.formatListData?.attributes;
+      return attributes?.mix === 'true' && attributes?.['mix-type'] !== 'only-auto';
+   } catch {
+      return false;
+   }
+}
+
+/**
+ * Turn mix mode on for a playlist (a no-op when it's on already) and wait until the client
+ * reports it, like the client's own "Duplicate" does. Returns whether it took.
+ */
+export async function enableMix(uri: string): Promise<boolean> {
+   if (await acceptsCustomTransitions(uri)) return true;
+
+   const api = Spicetify.Platform.PlaylistAPI;
+   await Spicetify.Platform.PlaylistMixingAPI.setMixState(uri, true);
+   for (let attempt = 0; attempt < 10; attempt++) {
+      if (await acceptsCustomTransitions(uri)) return true;
+      await api.resync?.(uri).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+   }
+   return acceptsCustomTransitions(uri);
 }

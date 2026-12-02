@@ -116,15 +116,21 @@ function sameUids(a: string[], b: string[]): boolean {
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** `PlaylistAPI._playlistServiceClient.modify`, throwing on a failure status. */
+async function modify(uri: string, modification: object): Promise<{ addedRowIds?: string[] } | undefined> {
+   const response = await Spicetify.Platform.PlaylistAPI._playlistServiceClient.modify({ uri, request: modification });
+   // The service reports failures in the response rather than by rejecting.
+   const status = response?.status?.statusCode;
+   if (typeof status === 'number' && (status < 200 || status > 299)) {
+      throw new Error(`Playlist modify failed (${status}): ${response.status.reason ?? ''}`);
+   }
+   return response;
+}
+
 async function applyModify(uri: string, modification: object): Promise<void> {
    const api = Spicetify.Platform.PlaylistAPI;
    if (typeof api._playlistServiceClient?.modify === 'function') {
-      const response = await api._playlistServiceClient.modify({ uri, request: modification });
-      // The service reports failures in the response rather than by rejecting.
-      const status = response?.status?.statusCode;
-      if (typeof status === 'number' && (status < 200 || status > 299)) {
-         throw new Error(`Playlist modify failed (${status}): ${response.status.reason ?? ''}`);
-      }
+      await modify(uri, modification);
    } else if (typeof api.applyModification === 'function') {
       await api.applyModification(uri, modification, true);
    } else {
@@ -200,15 +206,20 @@ const SETTLE_MS = 700;
  * burst of moves, the client can still be reconciling with the server, and a move
  * that read back fine may be undone a moment later.
  */
-async function readSettledUids(uri: string): Promise<string[]> {
-   let previous = (await getContents(uri)).map((item) => item.uid);
+async function readSettled(uri: string): Promise<PlaylistItem[]> {
+   const uidsOf = (items: PlaylistItem[]) => items.map((item) => item.uid);
+   let previous = await getContents(uri);
    for (let i = 0; i < 10; i++) {
       await delay(SETTLE_MS);
-      const current = (await getContents(uri)).map((item) => item.uid);
-      if (sameUids(previous, current)) return current;
+      const current = await getContents(uri);
+      if (sameUids(uidsOf(previous), uidsOf(current))) return current;
       previous = current;
    }
    return previous;
+}
+
+async function readSettledUids(uri: string): Promise<string[]> {
+   return (await readSettled(uri)).map((item) => item.uid);
 }
 
 /**
@@ -290,16 +301,83 @@ async function replaceInOrder(uri: string, ordered: PlaylistItem[]): Promise<voi
  * The original playlist is left untouched. Returns the new playlist URI.
  */
 export async function createSortedPlaylist(sourceUri: string, ordered: PlaylistItem[], name: string): Promise<string> {
-   const uris = ordered.map((item) => item.uri);
-
-   const rootlist = Spicetify.Platform.RootlistAPI;
-   const created = await rootlist.createPlaylist(name, { after: sourceUri });
-   const newUri: string = typeof created === 'string' ? created : created?.uri;
-   if (!newUri) throw new Error('Failed to create playlist');
-
-   for (const batch of chunk(uris, 100)) {
+   const newUri = await createPlaylist(name, sourceUri);
+   for (const batch of chunk(ordered.map((item) => item.uri), 100)) {
       await Spicetify.Platform.PlaylistAPI.add(newUri, batch, { after: 'end' });
    }
-
    return newUri;
+}
+
+/** Create an empty playlist in the library, right after `nextTo`. Returns its uri. */
+export async function createPlaylist(name: string, nextTo: string): Promise<string> {
+   const created = await Spicetify.Platform.RootlistAPI.createPlaylist(name, { after: nextTo });
+   const uri: string = typeof created === 'string' ? created : created?.uri;
+   if (!uri) throw new Error('Failed to create playlist');
+   return uri;
+}
+
+/**
+ * Append tracks to the end of a playlist. Returns the new rows' uids in the order of `uris`,
+ * as the playlist service reports them, so the caller needn't find the rows by position.
+ */
+export async function appendTracks(uri: string, uris: string[]): Promise<string[]> {
+   const uids: string[] = [];
+   for (const batch of chunk(uris, 100)) {
+      const response = await modify(uri, { operation: 'add', uris: batch, after: 'end' });
+      const added = response?.addedRowIds ?? [];
+      if (added.length !== batch.length) {
+         throw new Error(`Playlist add reported ${added.length} new rows for ${batch.length} tracks`);
+      }
+      uids.push(...added);
+   }
+   return uids;
+}
+
+/**
+ * Make sure the rows `uids` sit together at the end of the playlist, in that order. An
+ * appended batch can land elsewhere when adds race the client's sync (see `reorderInPlace`).
+ */
+export async function keepAtEnd(uri: string, uids: string[]): Promise<PlaylistItem[]> {
+   const wanted = new Set(uids);
+   const rows = await readSettled(uri);
+   const byUid = new Map(rows.map((item) => [item.uid, item]));
+   const appended = uids.map((uid) => byUid.get(uid)).filter((item) => item !== undefined);
+   if (appended.length !== uids.length) throw new Error('Some added tracks are missing from the playlist');
+
+   const ordered = [...rows.filter((item) => !wanted.has(item.uid)), ...appended];
+   if (!sameUids(rows.map((item) => item.uid), ordered.map((item) => item.uid))) {
+      await reorderInPlace(uri, ordered);
+      return readSettled(uri);
+   }
+   return rows;
+}
+
+/** A playlist in the user's library they can add tracks to. */
+export interface EditablePlaylist {
+   uri: string;
+   name: string;
+}
+
+/** Every playlist in the library (folders included) the user can edit, in library order. */
+export async function getEditablePlaylists(): Promise<EditablePlaylist[]> {
+   interface RootlistEntry {
+      type?: string;
+      uri?: string;
+      name?: string;
+      canAdd?: boolean;
+      items?: RootlistEntry[];
+   }
+   // `canEditItems` is always false on rootlist entries; `canAdd` is the flag that's filled in.
+   const result: EditablePlaylist[] = [];
+   const walk = (entries: RootlistEntry[] = []) => {
+      for (const entry of entries) {
+         if (entry.type === 'folder') walk(entry.items);
+         else if (entry.type === 'playlist' && entry.uri && entry.canAdd) {
+            result.push({ uri: entry.uri, name: entry.name ?? 'Playlist' });
+         }
+      }
+   };
+   const root = await Spicetify.Platform.RootlistAPI.getContents();
+   walk(root?.items);
+   return result;
 }

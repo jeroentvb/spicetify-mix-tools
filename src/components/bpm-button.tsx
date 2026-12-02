@@ -10,6 +10,7 @@ import {
 import { getCurrentPlaylistUri } from '../services/current-uri';
 import { canModify } from '../services/playlist';
 import { openAutomixDialog } from './automix-dialog';
+import { openCopyDialog } from './copy-dialog';
 
 const BUTTON_ID = 'mix-tools-bpm-button';
 
@@ -64,6 +65,14 @@ const ACTIONS: MenuEntry[] = [
       label: 'Sort into new playlist',
       sublabel: 'Leaves the original untouched',
       items: modeLeaves(sortToNewPlaylistByBpm, sortToNewPlaylistByKey),
+   },
+   {
+      label: 'Copy with transitions',
+      sublabel: 'All or part of this playlist',
+      items: [
+         { label: 'To a new playlist', sublabel: 'Created next to this one', run: () => void openCopyDialog('new') },
+         { label: 'Into another playlist', sublabel: 'Added at the end', run: () => void openCopyDialog('existing') },
+      ],
    },
 ];
 
