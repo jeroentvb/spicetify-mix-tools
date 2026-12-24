@@ -36,7 +36,8 @@ suggestions: the chosen length where Spotify rates it well, otherwise half that 
 **Auto** leaves every pair on Spotify's own top-ranked transition. Each transition can still
 be edited or reset in Spotify's mix editor.
 
-**Find next track** is in the right-click menu of a track in a mix-enabled playlist you own.
+**Find next track** is in the right-click menu of a playlist track; if the playlist can't be mixed
+(not yours, or mix is off), it tells you why instead of running.
 Choose **Pick from below** (the tracks under the clicked one) or **Pick from playlist…**
 (another playlist from your library, skipping tracks already in the mix), and a transition
 length. It rates how well each candidate blends out of the clicked track and shows the 3 best.

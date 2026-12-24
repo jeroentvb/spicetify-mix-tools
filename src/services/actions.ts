@@ -497,9 +497,11 @@ export async function insertNextTracks(
    source: NextTrackSource,
    preference: BarPreference,
 ): Promise<void> {
-   let appended = false;
+   // How far it got: 'end' = new rows appended (position unknown/at the end), 'placed' = moved below the clicked track.
+   let where: 'none' | 'end' | 'placed' = 'none';
    try {
       if (picks.length === 0) return;
+      notify(NEXT_TRACK, `placing ${picks.length === 1 ? '1 track' : `${picks.length} tracks`}…`);
       setButtonBusy('0%');
 
       const before = await getContents(uri);
@@ -518,7 +520,7 @@ export async function insertNextTracks(
       let rows: PlaylistItem[];
       if (source.kind === 'playlist') {
          pickUids = await appendTracks(uri, ordered.map((track) => track.uri));
-         appended = true;
+         where = 'end';
          // Waits until the new rows are visible, and puts them back at the end if the adds raced.
          rows = await keepAtEnd(uri, pickUids);
       } else {
@@ -541,6 +543,7 @@ export async function insertNextTracks(
       }
       const chainStart = target.findIndex((item) => item.uid === fromUid);
       await reorderInPlace(uri, target, busyPercent);
+      where = 'placed';
 
       // Read back: a fallback reorder gives the rows new uids, so find the chain by position.
       const after = await getContents(uri);
@@ -552,6 +555,7 @@ export async function insertNextTracks(
 
       let saved = 0;
       let sized = 0;
+      let crossfades = 0;
       for (let i = 0; i < chain.length - 1; i++) {
          const [a, b] = [chain[i], chain[i + 1]];
          if (preference === 'auto') {
@@ -562,6 +566,8 @@ export async function insertNextTracks(
                await saveCustomTransition(uri, a, b, transition);
                saved++;
                if (transition.overlap.durationBars === preference) sized++;
+            } else {
+               crossfades++;
             }
          }
          busyPercent(i + 1, chain.length - 1);
@@ -569,13 +575,24 @@ export async function insertNextTracks(
 
       const tracks = ordered.length === 1 ? '1 track' : `${ordered.length} tracks`;
       const base = `added ${tracks} after "${from.name ?? from.uri}"`;
-      notify(NEXT_TRACK, preference === 'auto'
-         ? `${base} · Spotify's own transitions`
-         : `${base} · ${sized}× ${preference}-bar${saved > sized ? `, ${saved - sized}× shorter` : ''} transitions`);
+      if (preference === 'auto') {
+         notify(NEXT_TRACK, `${base} · Spotify's own transitions`);
+      } else {
+         const parts: string[] = [];
+         if (sized > 0) parts.push(`${sized}× ${preference}-bar`);
+         if (saved > sized) parts.push(`${saved - sized}× shorter`);
+         if (crossfades > 0) parts.push(`${crossfades} crossfade${crossfades === 1 ? '' : 's'}`);
+         notify(NEXT_TRACK, `${base} · ${parts.join(', ')}`);
+      }
    } catch (err) {
       console.error('Find next track failed:', err);
       const reason = err instanceof Error ? err.message : 'see console';
-      notify(NEXT_TRACK, `failed: ${reason}${appended ? ' · the tracks were added at the end of the playlist' : ''}`, true);
+      const suffix = where === 'placed'
+         ? ' · the tracks are placed, but their transitions weren\'t all saved'
+         : where === 'end'
+            ? ' · some tracks may have been added to the end of the playlist'
+            : '';
+      notify(NEXT_TRACK, `failed: ${reason}${suffix}`, true);
    } finally {
       setButtonBusy(null);
    }

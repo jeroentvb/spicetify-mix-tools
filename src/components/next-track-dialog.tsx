@@ -10,6 +10,7 @@ import {
 } from '../services/actions';
 import type { NextTrackMatch } from '../services/next-track';
 import { getContents, getLibraryPlaylists, type PlaylistItem } from '../services/playlist';
+import { getTrackData } from '../services/audio-attributes';
 import { loadPreference, OPTIONS, savePreference } from './automix-dialog';
 import { Dialog, openDialog, trackLabel } from './dialog';
 
@@ -34,7 +35,8 @@ interface DialogProps {
 
 type Phase =
    | { name: 'settings' }
-   | { name: 'busy'; percent: number }
+   /** `percent` is null while the key + BPM are still being read (no progress to show yet). */
+   | { name: 'busy'; percent: number | null }
    | { name: 'results'; matches: Match[] };
 
 function barsLabel(match: Match): string {
@@ -56,7 +58,7 @@ function NextTrackDialog({ playlistUri, fromUid, fromLabel, mode, sources, onClo
    const source: NextTrackSource = mode === 'below' ? { kind: 'below' } : { kind: 'playlist', uri: sourceUri };
 
    const find = async () => {
-      setPhase({ name: 'busy', percent: 0 });
+      setPhase({ name: 'busy', percent: null });
       try {
          const { matches } = await prepareNextTrack(playlistUri, fromUid, source, preference, (done, total) => {
             if (!closed.current) setPhase({ name: 'busy', percent: total ? Math.round((done / total) * 100) : 0 });
@@ -73,7 +75,7 @@ function NextTrackDialog({ playlistUri, fromUid, fromLabel, mode, sources, onClo
 
    if (phase.name === 'busy') {
       return (
-         <Dialog key="busy" title="Find next track" description={`Rating transitions… ${phase.percent}%`} onClose={onClose}>
+         <Dialog key="busy" title="Find next track" description={phase.percent === null ? 'Reading key + BPM…' : `Rating transitions… ${phase.percent}%`} onClose={onClose}>
             <div className="mix-tools-dialog-actions">
                <button type="button" className="mix-tools-dialog-button" onClick={onClose}>Cancel</button>
             </div>
@@ -91,7 +93,7 @@ function NextTrackDialog({ playlistUri, fromUid, fromLabel, mode, sources, onClo
             description={
                matches.length === 0
                   ? `No track ${mode === 'below' ? 'below' : 'in that playlist'} blends well with this one.`
-                  : `The best matches to mix into after ${fromLabel}. They will be placed right below it.`
+                  : `The best matches to mix into after ${fromLabel}. The first ticked track goes right after it; the others follow in the order that mixes best.`
             }
             initialFocus="input:checked"
             onClose={onClose}
@@ -227,9 +229,20 @@ function NextTrackDialog({ playlistUri, fromUid, fromLabel, mode, sources, onClo
 export async function openNextTrackDialog(playlistUri: string, fromUid: string, mode: Mode): Promise<void> {
    if (!(await nextTrackAllowed(playlistUri))) return;
 
-   const row = (await getContents(playlistUri)).find((item) => item.uid === fromUid);
-   if (!row) {
+   const items = await getContents(playlistUri);
+   const rowIndex = items.findIndex((item) => item.uid === fromUid);
+   if (rowIndex === -1) {
       nextTrackFailed('that track is no longer in the playlist');
+      return;
+   }
+   const row = items[rowIndex];
+   if (mode === 'below' && rowIndex === items.length - 1) {
+      nextTrackFailed('there are no tracks below this one');
+      return;
+   }
+   const fromData = (await getTrackData([row])).get(row.uri);
+   if (fromData?.bpm == null || fromData.camelotKey == null) {
+      nextTrackFailed('Spotify has no key or BPM for this track');
       return;
    }
    const sources = mode === 'playlist'
