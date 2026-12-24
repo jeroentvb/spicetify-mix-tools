@@ -364,7 +364,10 @@ export async function prepareNextTrack(
       if (rows.length === 0) throw new Error('there are no tracks below this one');
    } else {
       const inMix = new Set(items.map((item) => item.uri));
-      rows = (await getContents(source.uri)).filter((item) => !inMix.has(item.uri));
+      // Added at normal speed, so read their BPM at speed 1 too.
+      rows = (await getContents(source.uri))
+         .filter((item) => !inMix.has(item.uri))
+         .map((item) => ({ ...item, formatListAttributes: undefined }));
       if (rows.length === 0) throw new Error('that playlist has no tracks that are not in this mix yet');
    }
 
@@ -379,9 +382,7 @@ export async function prepareNextTrack(
    for (const row of rows) {
       const found = data.get(row.uri);
       if (found?.bpm == null || found.camelotKey == null) continue;
-      // From another playlist the track is added at normal speed, so rate its pair at speed 1.
-      const track = { ...row, bpm: found.bpm, camelotKey: found.camelotKey };
-      pool.push(source.kind === 'playlist' ? { ...track, formatListAttributes: undefined } : track);
+      pool.push({ ...row, bpm: found.bpm, camelotKey: found.camelotKey });
    }
    if (pool.length === 0) throw new Error('none of those tracks have a key and BPM');
 
