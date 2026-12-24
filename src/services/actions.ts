@@ -1,10 +1,11 @@
 import { setButtonBusy } from '../components/bpm-button';
 import { planAutomix, type BarPreference, type MixTrack } from './automix';
-import { findNextTracks, type NextTrackMatch } from './next-track';
+import { chainPicks, findNextTracks, type NextTrackMatch } from './next-track';
 import { copyWithTransitions, type CopyDestination, type CopyRange, type CopyResult } from './copy';
 import { getCurrentPlaylistUri } from './current-uri';
 import { isMixEnabled, pairKey, resetCustomTransition, saveCustomTransition } from './mix';
 import {
+   appendTracks,
    canModify,
    createSortedPlaylist,
    getContents,
@@ -460,6 +461,97 @@ export async function copyPlaylistPart(
       console.error('Copy with transitions failed:', err);
       notify(COPY, `failed to copy: ${err instanceof Error ? err.message : 'see console'}`, true);
       return null;
+   } finally {
+      setButtonBusy(null);
+   }
+}
+
+const NEXT_TRACK = { prefix: 'Find next track' };
+
+/**
+ * Put the picked tracks right after the row `fromUid` of the mix `uri`, ordered to mix well
+ * (see `chainPicks`), and give the pairs from the clicked track onward a transition of the
+ * preferred length (or leave them automatic for `'auto'`). Picks from `'below'` are moved;
+ * picks from another playlist are added first. Never throws: the user is told instead.
+ */
+export async function insertNextTracks(
+   uri: string,
+   fromUid: string,
+   picks: (PlaylistItem & MixTrack)[],
+   source: NextTrackSource,
+   preference: BarPreference,
+): Promise<void> {
+   try {
+      if (picks.length === 0) return;
+      setButtonBusy('0%');
+
+      const before = await getContents(uri);
+      const fromRow = before.find((item) => item.uid === fromUid);
+      if (!fromRow) throw new Error('the playlist changed, try again');
+      const fromData = (await getTrackData([fromRow])).get(fromRow.uri);
+      if (fromData?.bpm == null || fromData.camelotKey == null) {
+         throw new Error('Spotify has no key or BPM for this track');
+      }
+      const from = { ...fromRow, bpm: fromData.bpm, camelotKey: fromData.camelotKey };
+
+      const { ordered, transitions } = await chainPicks(from, picks, preference);
+
+      // The rows to place, in order: the picks themselves, or fresh rows for tracks from another playlist.
+      const pickUids = source.kind === 'playlist'
+         ? await appendTracks(uri, ordered.map((track) => track.uri))
+         : ordered.map((track) => track.uid);
+
+      const rows = await getContents(uri);
+      const fromIndex = rows.findIndex((item) => item.uid === fromUid);
+      const byUid = new Map(rows.map((item) => [item.uid, item]));
+      const placed = pickUids.map((uid) => byUid.get(uid));
+      if (fromIndex === -1 || placed.some((item) => item === undefined)) {
+         throw new Error('the playlist changed, try again');
+      }
+
+      const moving = new Set(pickUids);
+      const target: PlaylistItem[] = [];
+      for (const row of rows) {
+         if (moving.has(row.uid)) continue;
+         target.push(row);
+         if (row.uid === fromUid) target.push(...(placed as PlaylistItem[]));
+      }
+      const chainStart = target.findIndex((item) => item.uid === fromUid);
+      await reorderInPlace(uri, target, busyPercent);
+
+      // Read back: a fallback reorder gives the rows new uids, so find the chain by position.
+      const after = await getContents(uri);
+      const chain = after.slice(chainStart, chainStart + 1 + ordered.length);
+      const expected = [from, ...ordered].map((item) => item.uri);
+      if (chain.length !== expected.length || chain.some((row, i) => row.uri !== expected[i])) {
+         throw new Error('the playlist changed, try again');
+      }
+
+      let saved = 0;
+      let sized = 0;
+      for (let i = 0; i < chain.length - 1; i++) {
+         const [a, b] = [chain[i], chain[i + 1]];
+         if (preference === 'auto') {
+            await resetCustomTransition(uri, a, b);
+         } else {
+            const transition = transitions.get(pairKey(a.uri, b.uri));
+            if (transition) {
+               await saveCustomTransition(uri, a, b, transition);
+               saved++;
+               if (transition.overlap.durationBars === preference) sized++;
+            }
+         }
+         busyPercent(i + 1, chain.length - 1);
+      }
+
+      const tracks = ordered.length === 1 ? '1 track' : `${ordered.length} tracks`;
+      const base = `added ${tracks} after "${from.name ?? from.uri}"`;
+      notify(NEXT_TRACK, preference === 'auto'
+         ? `${base} · Spotify's own transitions`
+         : `${base} · ${sized}× ${preference}-bar${saved > sized ? `, ${saved - sized}× shorter` : ''} transitions`);
+   } catch (err) {
+      console.error('Find next track failed:', err);
+      notify(NEXT_TRACK, `failed: ${err instanceof Error ? err.message : 'see console'}`, true);
    } finally {
       setButtonBusy(null);
    }
