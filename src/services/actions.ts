@@ -10,6 +10,7 @@ import {
    createSortedPlaylist,
    getContents,
    getPlaylistName,
+   keepAtEnd,
    reorderInPlace,
    type PlaylistItem,
    sortTracks,
@@ -481,6 +482,7 @@ export async function insertNextTracks(
    source: NextTrackSource,
    preference: BarPreference,
 ): Promise<void> {
+   let appended = false;
    try {
       if (picks.length === 0) return;
       setButtonBusy('0%');
@@ -497,11 +499,17 @@ export async function insertNextTracks(
       const { ordered, transitions } = await chainPicks(from, picks, preference);
 
       // The rows to place, in order: the picks themselves, or fresh rows for tracks from another playlist.
-      const pickUids = source.kind === 'playlist'
-         ? await appendTracks(uri, ordered.map((track) => track.uri))
-         : ordered.map((track) => track.uid);
-
-      const rows = await getContents(uri);
+      let pickUids: string[];
+      let rows: PlaylistItem[];
+      if (source.kind === 'playlist') {
+         pickUids = await appendTracks(uri, ordered.map((track) => track.uri));
+         appended = true;
+         // Waits until the new rows are visible, and puts them back at the end if the adds raced.
+         rows = await keepAtEnd(uri, pickUids);
+      } else {
+         pickUids = ordered.map((track) => track.uid);
+         rows = await getContents(uri);
+      }
       const fromIndex = rows.findIndex((item) => item.uid === fromUid);
       const byUid = new Map(rows.map((item) => [item.uid, item]));
       const placed = pickUids.map((uid) => byUid.get(uid));
@@ -551,7 +559,8 @@ export async function insertNextTracks(
          : `${base} · ${sized}× ${preference}-bar${saved > sized ? `, ${saved - sized}× shorter` : ''} transitions`);
    } catch (err) {
       console.error('Find next track failed:', err);
-      notify(NEXT_TRACK, `failed: ${err instanceof Error ? err.message : 'see console'}`, true);
+      const reason = err instanceof Error ? err.message : 'see console';
+      notify(NEXT_TRACK, `failed: ${reason}${appended ? ' · the tracks were added at the end of the playlist' : ''}`, true);
    } finally {
       setButtonBusy(null);
    }
