@@ -13,7 +13,8 @@ interface Option {
    sublabel: string;
 }
 
-const OPTIONS: Option[] = [
+/** The bar-length choices, shared with Find next track. */
+export const OPTIONS: Option[] = [
    { value: 'auto', label: 'Auto', sublabel: 'Spotify\'s own top-ranked transition for each pair' },
    { value: 16, label: '16 bars', sublabel: 'Long blends. Falls back to 8 where Spotify rates 16 poorly' },
    { value: 8, label: '8 bars', sublabel: 'Spotify\'s usual length. Falls back to 4' },
@@ -21,7 +22,7 @@ const OPTIONS: Option[] = [
 ];
 
 /** The last choice, so the dialog opens on it. Storage can be unavailable, hence the guards. */
-function loadPreference(): BarPreference {
+export function loadPreference(): BarPreference {
    try {
       const stored = localStorage.getItem(STORAGE_KEY);
       const match = OPTIONS.find((option) => String(option.value) === stored);
@@ -32,7 +33,7 @@ function loadPreference(): BarPreference {
    return 'auto';
 }
 
-function savePreference(value: BarPreference): void {
+export function savePreference(value: BarPreference): void {
    try {
       localStorage.setItem(STORAGE_KEY, String(value));
    } catch {

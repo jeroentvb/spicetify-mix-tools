@@ -260,15 +260,20 @@ export async function automixTarget(): Promise<string | null> {
       notify(AUTOMIX, 'open a playlist first', true);
       return null;
    }
+   return (await mixableOrNotify(AUTOMIX, uri)) ? uri : null;
+}
+
+/** Whether `uri` is owned and has mixing on; otherwise tells the user why and returns false. */
+async function mixableOrNotify(spec: Pick<SortModeSpec, 'prefix'>, uri: string): Promise<boolean> {
    if (!(await canModify(uri))) {
-      notify(AUTOMIX, 'you can only mix playlists you own', true);
-      return null;
+      notify(spec, 'you can only mix playlists you own', true);
+      return false;
    }
    if (!(await isMixEnabled(uri))) {
-      notify(AUTOMIX, 'turn on mixing for this playlist first', true);
-      return null;
+      notify(spec, 'turn on mixing for this playlist first', true);
+      return false;
    }
-   return uri;
+   return true;
 }
 
 /**
@@ -468,6 +473,16 @@ export async function copyPlaylistPart(
 }
 
 const NEXT_TRACK = { prefix: 'Find next track' };
+
+/** Whether Find next track can run on the playlist `uri`; otherwise tells the user why. */
+export function nextTrackAllowed(uri: string): Promise<boolean> {
+   return mixableOrNotify(NEXT_TRACK, uri);
+}
+
+/** Tell the user why Find next track stopped (a failed preparation). */
+export function nextTrackFailed(message: string): void {
+   notify(NEXT_TRACK, message, true);
+}
 
 /**
  * Put the picked tracks right after the row `fromUid` of the mix `uri`, ordered to mix well

@@ -1,3 +1,4 @@
+import { registerContextMenu } from './components/context-menu';
 import { setupInjection } from './components/inject';
 import { getContents } from './services/playlist';
 import { getTrackData } from './services/audio-attributes';
@@ -13,6 +14,7 @@ async function main() {
    }
 
    setupInjection();
+   registerContextMenu();
 
    // Debug helpers for the BPM/key-correctness verification step (see TECHNICAL.md).
    (window as typeof window & { mixTools?: Record<string, unknown> }).mixTools = {
