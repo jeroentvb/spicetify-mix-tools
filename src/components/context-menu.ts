@@ -17,6 +17,6 @@ export function registerContextMenu(): void {
 
    new Spicetify.ContextMenu.SubMenu('Find next track', [
       item('Pick from below', 'below'),
-      item('Pick from playlist', 'playlist'),
+      item('Pick from playlist…', 'playlist'),
    ], shouldAdd).register();
 }
