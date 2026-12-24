@@ -358,8 +358,8 @@ export interface EditablePlaylist {
    name: string;
 }
 
-/** Every playlist in the library (folders included) the user can edit, in library order. */
-export async function getEditablePlaylists(): Promise<EditablePlaylist[]> {
+/** Every playlist in the library (folders walked, followed playlists included), in library order. */
+export async function getLibraryPlaylists(): Promise<{ uri: string; name: string; canAdd: boolean }[]> {
    interface RootlistEntry {
       type?: string;
       uri?: string;
@@ -368,16 +368,23 @@ export async function getEditablePlaylists(): Promise<EditablePlaylist[]> {
       items?: RootlistEntry[];
    }
    // `canEditItems` is always false on rootlist entries; `canAdd` is the flag that's filled in.
-   const result: EditablePlaylist[] = [];
+   const result: { uri: string; name: string; canAdd: boolean }[] = [];
    const walk = (entries: RootlistEntry[] = []) => {
       for (const entry of entries) {
          if (entry.type === 'folder') walk(entry.items);
-         else if (entry.type === 'playlist' && entry.uri && entry.canAdd) {
-            result.push({ uri: entry.uri, name: entry.name ?? 'Playlist' });
+         else if (entry.type === 'playlist' && entry.uri) {
+            result.push({ uri: entry.uri, name: entry.name ?? 'Playlist', canAdd: Boolean(entry.canAdd) });
          }
       }
    };
    const root = await Spicetify.Platform.RootlistAPI.getContents();
    walk(root?.items);
    return result;
+}
+
+/** Every playlist in the library (folders included) the user can edit, in library order. */
+export async function getEditablePlaylists(): Promise<EditablePlaylist[]> {
+   return (await getLibraryPlaylists())
+      .filter((playlist) => playlist.canAdd)
+      .map(({ uri, name }) => ({ uri, name }));
 }

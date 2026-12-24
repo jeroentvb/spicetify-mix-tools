@@ -1,5 +1,6 @@
 import { setButtonBusy } from '../components/bpm-button';
 import { planAutomix, type BarPreference, type MixTrack } from './automix';
+import { findNextTracks, type NextTrackMatch } from './next-track';
 import { copyWithTransitions, type CopyDestination, type CopyRange, type CopyResult } from './copy';
 import { getCurrentPlaylistUri } from './current-uri';
 import { isMixEnabled, pairKey, resetCustomTransition, saveCustomTransition } from './mix';
@@ -337,6 +338,80 @@ export async function previewAutomix(preference: BarPreference = 'auto', pins: A
    } finally {
       setButtonBusy(null);
    }
+}
+
+/** Where to look for the next track: the rows below the clicked one, or another playlist. */
+export type NextTrackSource = { kind: 'below' } | { kind: 'playlist'; uri: string };
+
+/**
+ * Rank the best tracks to mix into after the row `fromUid` of the playlist `uri`. Changes
+ * nothing. Throws an `Error` with a user-facing message when there's nothing to go on.
+ */
+export async function prepareNextTrack(
+   uri: string,
+   fromUid: string,
+   source: NextTrackSource,
+   preference: BarPreference,
+   onProgress?: (done: number, total: number) => void,
+): Promise<{ from: PlaylistItem & MixTrack; matches: NextTrackMatch<PlaylistItem & MixTrack>[] }> {
+   const items = await getContents(uri);
+   const fromIndex = items.findIndex((item) => item.uid === fromUid);
+   if (fromIndex === -1) throw new Error('that track is no longer in the playlist');
+
+   let rows: PlaylistItem[];
+   if (source.kind === 'below') {
+      rows = items.slice(fromIndex + 1);
+      if (rows.length === 0) throw new Error('there are no tracks below this one');
+   } else {
+      const inMix = new Set(items.map((item) => item.uri));
+      rows = (await getContents(source.uri)).filter((item) => !inMix.has(item.uri));
+      if (rows.length === 0) throw new Error('that playlist has no tracks that are not in this mix yet');
+   }
+
+   const data = await getTrackData([items[fromIndex], ...rows]);
+   const fromData = data.get(items[fromIndex].uri);
+   if (fromData?.bpm == null || fromData.camelotKey == null) {
+      throw new Error('Spotify has no key or BPM for this track');
+   }
+   const from = { ...items[fromIndex], bpm: fromData.bpm, camelotKey: fromData.camelotKey };
+
+   const pool: (PlaylistItem & MixTrack)[] = [];
+   for (const row of rows) {
+      const found = data.get(row.uri);
+      if (found?.bpm == null || found.camelotKey == null) continue;
+      // From another playlist the track is added at normal speed, so rate its pair at speed 1.
+      const track = { ...row, bpm: found.bpm, camelotKey: found.camelotKey };
+      pool.push(source.kind === 'playlist' ? { ...track, formatListAttributes: undefined } : track);
+   }
+   if (pool.length === 0) throw new Error('none of those tracks have a key and BPM');
+
+   const matches = await findNextTracks(from, pool, preference, onProgress);
+   return { from, matches };
+}
+
+/**
+ * Rank the next tracks for a row of the current playlist without changing anything, and
+ * log the result. A devtools helper on `window.mixTools`.
+ */
+export async function previewNextTrack(
+   fromUid: string,
+   source: NextTrackSource = { kind: 'below' },
+   preference: BarPreference = 'auto',
+): Promise<unknown[]> {
+   const uri = getCurrentPlaylistUri();
+   if (!uri) return [];
+
+   const { matches } = await prepareNextTrack(uri, fromUid, source, preference);
+   const table = matches.map(({ track, cost, transition }) => ({
+      name: track.name,
+      bpm: track.bpm,
+      key: track.camelotKey,
+      bars: transition?.overlap.durationBars ?? null,
+      score: transition?.computedScore ?? null,
+      cost: Math.round(cost * 100) / 100,
+   }));
+   console.table(table);
+   return table;
 }
 
 const COPY = { prefix: 'Copy with transitions' };

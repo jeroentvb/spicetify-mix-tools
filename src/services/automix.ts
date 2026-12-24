@@ -70,7 +70,7 @@ const ANNEAL_RESTARTS = 6;
 const START_TEMPERATURE = 5;
 const END_TEMPERATURE = 0.01;
 
-function tempoCost(from: number, to: number): number {
+export function tempoCost(from: number, to: number): number {
    const delta = to - from;
    return Math.abs(delta) * 0.35 + (delta < 0 ? -delta * 0.25 : 0);
 }
@@ -124,7 +124,18 @@ function transitionCost(candidates: TransitionCandidate[], preference: BarPrefer
    return NO_PREFERRED_LENGTH + (fallback ? SCORE_CEILING - fallback.computedScore : 1);
 }
 
-function trackPair(a: MixTrack, b: MixTrack): TrackPair {
+/**
+ * Cost of mixing `a` into `b`: key distance, tempo jump and the backend's verdict. Candidates
+ * that weren't fetched are estimated from the tempo gap.
+ */
+export function pairCost(a: MixTrack, b: MixTrack, candidates: TransitionCandidate[] | undefined, preference: BarPreference): number {
+   const backend = candidates
+      ? transitionCost(candidates, preference)
+      : UNFETCHED + (Math.abs(b.bpm - a.bpm) / Math.min(a.bpm, b.bpm) > MAX_BEATMATCH_RATIO ? NOT_BEATMATCHED : 0);
+   return harmonicCost(a.camelotKey, b.camelotKey) + tempoCost(a.bpm, b.bpm) + backend;
+}
+
+export function trackPair(a: MixTrack, b: MixTrack): TrackPair {
    return { a: a.uri, b: b.uri, speedA: itemSpeed(a), speedB: itemSpeed(b) };
 }
 
@@ -249,11 +260,7 @@ export async function planAutomix<T extends MixTrack>(
    const cost = new Float64Array(n * n);
    tracks.forEach((a, i) => tracks.forEach((b, j) => {
       if (i === j) return;
-      const fetched = candidates.get(pairKey(a.uri, b.uri));
-      const backend = fetched
-         ? transitionCost(fetched, preference)
-         : UNFETCHED + (Math.abs(b.bpm - a.bpm) / Math.min(a.bpm, b.bpm) > MAX_BEATMATCH_RATIO ? NOT_BEATMATCHED : 0);
-      cost[i * n + j] = harmonicCost(a.camelotKey, b.camelotKey) + tempoCost(a.bpm, b.bpm) + backend;
+      cost[i * n + j] = pairCost(a, b, candidates.get(pairKey(a.uri, b.uri)), preference);
    }));
 
    const ordered = anneal(cost, n, ends).map((i) => tracks[i]);
