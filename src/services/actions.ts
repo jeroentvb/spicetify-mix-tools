@@ -292,7 +292,7 @@ export async function improvedAutomix(uri: string, preference: BarPreference, pi
 
       await reorderInPlace(uri, order, busyPercent);
 
-      // Read the rows back: a reorder that fell back to re-adding gives them new uids.
+      // Read back the settled rows before writing transitions.
       const rows = await getContents(uri);
       const pairs = rows.slice(0, -1).flatMap((a, i) => {
          const b = rows[i + 1];
@@ -545,7 +545,7 @@ export async function insertNextTracks(
       await reorderInPlace(uri, target, busyPercent);
       where = 'placed';
 
-      // Read back: a fallback reorder gives the rows new uids, so find the chain by position.
+      // Read back the settled rows and find the chain by position.
       const after = await getContents(uri);
       const chain = after.slice(chainStart, chainStart + 1 + ordered.length);
       const expected = [from, ...ordered].map((item) => item.uri);
