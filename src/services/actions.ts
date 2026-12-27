@@ -1,6 +1,6 @@
 import { setButtonBusy } from '../components/bpm-button';
 import { planAutomix, type BarPreference, type MixTrack } from './automix';
-import { chainPicks, findNextTracks, type NextTrackMatch } from './next-track';
+import { chainPicks, findNextTracks, type NextTrackGroup } from './next-track';
 import { copyWithTransitions, type CopyDestination, type CopyRange, type CopyResult } from './copy';
 import { getCurrentPlaylistUri } from './current-uri';
 import { isMixEnabled, pairKey, resetCustomTransition, saveCustomTransition } from './mix';
@@ -360,7 +360,7 @@ export async function prepareNextTrack(
    source: NextTrackSource,
    preference: BarPreference,
    onProgress?: (done: number, total: number) => void,
-): Promise<{ from: PlaylistItem & MixTrack; matches: NextTrackMatch<PlaylistItem & MixTrack>[] }> {
+): Promise<{ from: PlaylistItem & MixTrack; groups: NextTrackGroup<PlaylistItem & MixTrack>[] }> {
    const items = await getContents(uri);
    const fromIndex = items.findIndex((item) => item.uid === fromUid);
    if (fromIndex === -1) throw new Error('that track is no longer in the playlist');
@@ -393,8 +393,8 @@ export async function prepareNextTrack(
    }
    if (pool.length === 0) throw new Error('none of those tracks have a key and BPM');
 
-   const matches = await findNextTracks(from, pool, preference, onProgress);
-   return { from, matches };
+   const groups = await findNextTracks(from, pool, preference, onProgress);
+   return { from, groups };
 }
 
 /**
@@ -409,15 +409,16 @@ export async function previewNextTrack(
    const uri = getCurrentPlaylistUri();
    if (!uri) return [];
 
-   const { matches } = await prepareNextTrack(uri, fromUid, source, preference);
-   const table = matches.map(({ track, cost, transition }) => ({
+   const { groups } = await prepareNextTrack(uri, fromUid, source, preference);
+   const table = groups.flatMap(({ id, matches }) => matches.map(({ track, cost, transition }) => ({
+      group: id,
       name: track.name,
       bpm: track.bpm,
       key: track.camelotKey,
       bars: transition?.overlap.durationBars ?? null,
       score: transition?.computedScore ?? null,
       cost: Math.round(cost * 100) / 100,
-   }));
+   })));
    console.table(table);
    return table;
 }

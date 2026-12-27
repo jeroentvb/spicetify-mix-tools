@@ -60,10 +60,11 @@ function NextTrackDialog({ playlistUri, fromUid, fromLabel, mode, sources, onClo
    const find = async () => {
       setPhase({ name: 'busy', percent: null });
       try {
-         const { matches } = await prepareNextTrack(playlistUri, fromUid, source, preference, (done, total) => {
+         const { groups } = await prepareNextTrack(playlistUri, fromUid, source, preference, (done, total) => {
             if (!closed.current) setPhase({ name: 'busy', percent: total ? Math.round((done / total) * 100) : 0 });
          });
          if (closed.current) return;
+         const matches = groups.flatMap((group) => group.matches);
          setChecked(new Set(matches.slice(0, 1).map((match) => match.track.uid)));
          setPhase({ name: 'results', matches });
       } catch (error) {
