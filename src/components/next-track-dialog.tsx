@@ -8,7 +8,7 @@ import {
    prepareNextTrack,
    type NextTrackSource,
 } from '../services/actions';
-import type { NextTrackMatch } from '../services/next-track';
+import type { NextTrackGroup, NextTrackGroupId, NextTrackMatch } from '../services/next-track';
 import { getContents, getLibraryPlaylists, type PlaylistItem } from '../services/playlist';
 import { getTrackData } from '../services/audio-attributes';
 import { loadPreference, OPTIONS, savePreference } from './automix-dialog';
@@ -16,6 +16,7 @@ import { Dialog, openDialog, trackLabel } from './dialog';
 
 type Track = PlaylistItem & MixTrack;
 type Match = NextTrackMatch<Track>;
+type Group = NextTrackGroup<Track>;
 type Mode = 'below' | 'playlist';
 
 interface Source {
@@ -37,7 +38,13 @@ type Phase =
    | { name: 'settings' }
    /** `percent` is null while the key + BPM are still being read (no progress to show yet). */
    | { name: 'busy'; percent: number | null }
-   | { name: 'results'; matches: Match[] };
+   | { name: 'results'; groups: Group[] };
+
+const GROUP_TITLES: Record<NextTrackGroupId, string> = {
+   best: 'Best matches',
+   changeKey: 'Change key',
+   surprise: 'Surprise me',
+};
 
 function barsLabel(match: Match): string {
    const bars = match.transition?.overlap.durationBars;
@@ -64,9 +71,8 @@ function NextTrackDialog({ playlistUri, fromUid, fromLabel, mode, sources, onClo
             if (!closed.current) setPhase({ name: 'busy', percent: total ? Math.round((done / total) * 100) : 0 });
          });
          if (closed.current) return;
-         const matches = groups.flatMap((group) => group.matches);
-         setChecked(new Set(matches.slice(0, 1).map((match) => match.track.uid)));
-         setPhase({ name: 'results', matches });
+         setChecked(new Set(groups.slice(0, 1).map((group) => group.matches[0].track.uid)));
+         setPhase({ name: 'results', groups });
       } catch (error) {
          if (closed.current) return;
          onClose();
@@ -85,7 +91,8 @@ function NextTrackDialog({ playlistUri, fromUid, fromLabel, mode, sources, onClo
    }
 
    if (phase.name === 'results') {
-      const { matches } = phase;
+      const { groups } = phase;
+      const matches = groups.flatMap((group) => group.matches);
       const picks = matches.filter((match) => checked.has(match.track.uid));
       return (
          <Dialog
@@ -94,7 +101,7 @@ function NextTrackDialog({ playlistUri, fromUid, fromLabel, mode, sources, onClo
             description={
                matches.length === 0
                   ? `No track ${mode === 'below' ? 'below' : 'in that playlist'} blends well with this one.`
-                  : `The best matches to mix into after ${fromLabel}. The first ticked track goes right after it; the others follow in the order that mixes best.`
+                  : `Tracks that mix well after ${fromLabel}. The topmost ticked track goes right after it; the others follow in the order that mixes best.`
             }
             initialFocus="input:checked"
             onClose={onClose}
@@ -105,36 +112,40 @@ function NextTrackDialog({ playlistUri, fromUid, fromLabel, mode, sources, onClo
                void insertNextTracks(playlistUri, fromUid, picks.map((match) => match.track), source, preference);
             }}
          >
-            {matches.length > 0 && (
-               <fieldset className="mix-tools-dialog-options">
-                  <legend className="mix-tools-visually-hidden">Tracks to add</legend>
-                  {matches.map((match) => {
-                     const on = checked.has(match.track.uid);
-                     return (
-                        <label
-                           key={match.track.uid}
-                           className={on ? 'mix-tools-option mix-tools-option--checked' : 'mix-tools-option'}
-                        >
-                           <input
-                              type="checkbox"
-                              checked={on}
-                              onChange={() => {
-                                 const next = new Set(checked);
-                                 if (on) next.delete(match.track.uid);
-                                 else next.add(match.track.uid);
-                                 setChecked(next);
-                              }}
-                           />
-                           <span className="mix-tools-option-text">
-                              <span className="mix-tools-option-label">{trackLabel(match.track)}</span>
-                              <span className="mix-tools-option-sub">
-                                 {`${Math.round(match.track.bpm)} BPM · ${match.track.camelotKey} · ${barsLabel(match)}`}
-                              </span>
-                           </span>
-                        </label>
-                     );
-                  })}
-               </fieldset>
+            {groups.length > 0 && (
+               <div className="mix-tools-dialog-scroll">
+                  {groups.map((group) => (
+                     <fieldset key={group.id} className="mix-tools-dialog-options">
+                        <legend className="mix-tools-group-title">{GROUP_TITLES[group.id]}</legend>
+                        {group.matches.map((match) => {
+                           const on = checked.has(match.track.uid);
+                           return (
+                              <label
+                                 key={match.track.uid}
+                                 className={on ? 'mix-tools-option mix-tools-option--checked' : 'mix-tools-option'}
+                              >
+                                 <input
+                                    type="checkbox"
+                                    checked={on}
+                                    onChange={() => {
+                                       const next = new Set(checked);
+                                       if (on) next.delete(match.track.uid);
+                                       else next.add(match.track.uid);
+                                       setChecked(next);
+                                    }}
+                                 />
+                                 <span className="mix-tools-option-text">
+                                    <span className="mix-tools-option-label">{trackLabel(match.track)}</span>
+                                    <span className="mix-tools-option-sub">
+                                       {`${Math.round(match.track.bpm)} BPM · ${match.track.camelotKey} · ${barsLabel(match)}`}
+                                    </span>
+                                 </span>
+                              </label>
+                           );
+                        })}
+                     </fieldset>
+                  ))}
+               </div>
             )}
             <div className="mix-tools-dialog-actions">
                <button type="button" className="mix-tools-dialog-button" onClick={onClose}>

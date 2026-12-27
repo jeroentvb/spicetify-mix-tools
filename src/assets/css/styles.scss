@@ -281,6 +281,30 @@
       border: none;
    }
 
+   /* Long lists scroll, so the buttons below stay in view. */
+   .mix-tools-dialog-scroll {
+      max-height: 55vh;
+      margin-bottom: 20px;
+      overflow-y: auto;
+      /* A shadow at the bottom edge while there's more to scroll to. The first layer scrolls
+         along with the list and covers the shadow once the end is reached. */
+      background:
+         linear-gradient(transparent, var(--background-elevated-base, #282828) 60%) bottom / 100% 48px no-repeat local,
+         linear-gradient(transparent, rgba(0, 0, 0, 0.5)) bottom / 100% 24px no-repeat scroll;
+
+      .mix-tools-dialog-options:last-child {
+         margin-bottom: 0;
+      }
+   }
+
+   .mix-tools-group-title {
+      margin-bottom: 4px;
+      padding: 0;
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: var(--text-subdued, #b3b3b3);
+   }
+
    .mix-tools-option {
       display: flex;
       align-items: flex-start;
