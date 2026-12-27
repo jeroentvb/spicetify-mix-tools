@@ -246,6 +246,12 @@ async function convergeByMoves(
    for (let round = 0; round < MAX_ROUNDS; round++) {
       const currentUids = await readSettledUids(uri);
       if (sameUids(currentUids, targetUids)) return true;
+      const currentSet = new Set(currentUids);
+      const targetSet = new Set(targetUids);
+      if (currentSet.size !== currentUids.length || targetSet.size !== targetUids.length ||
+          currentSet.size !== targetSet.size || targetUids.some((uid) => !currentSet.has(uid))) {
+         throw new Error('Playlist contents changed; refresh the playlist and try again');
+      }
 
       const moves = planBatchedMoves(currentUids, targetUids);
       for (let i = 0; i < moves.length; i++) {
@@ -257,10 +263,8 @@ async function convergeByMoves(
 }
 
 /**
- * Reorder the playlist in place to match `ordered`, using batched `move` calls
- * (≤ MAX_BATCH rows each). Pure reorder — nothing is removed and "date added" is
- * preserved. Only falls back to remove + re-add (which resets "date added") if the
- * moves can't produce the exact order.
+ * Reorder with moves only, preserving row identities and date added.
+ * If the client cannot settle on the target order, stop without replacing tracks.
  */
 export async function reorderInPlace(
    uri: string,
@@ -270,39 +274,9 @@ export async function reorderInPlace(
    const targetUids = ordered.map((item) => item.uid);
    if (targetUids.length === 0) return;
 
-   try {
-      if (await convergeByMoves(uri, targetUids, onProgress)) return;
-   } catch (err) {
-      console.warn('Mix Tools: batched move failed; falling back', err);
+   if (!(await convergeByMoves(uri, targetUids, onProgress))) {
+      throw new Error('Playlist order could not be verified; refresh the playlist and try again');
    }
-
-   console.info('Mix Tools: in-place moves did not fully apply; falling back to remove + re-add');
-   await replaceInOrder(uri, ordered);
-
-   // Re-adding in batches can race the same way, so straighten out any strays. The
-   // re-added rows have new uids, so map the target order onto them by track uri.
-   const readded = await getContents(uri);
-   const uidsByUri = new Map<string, string[]>();
-   for (const item of readded) uidsByUri.set(item.uri, [...(uidsByUri.get(item.uri) ?? []), item.uid]);
-   const readdedTarget = ordered.map((item) => uidsByUri.get(item.uri)?.shift()).filter((uid) => uid !== undefined);
-
-   if (!(await convergeByMoves(uri, readdedTarget, onProgress))) {
-      throw new Error('Playlist order did not match after re-adding the tracks');
-   }
-}
-
-/** Reliable fallback: remove every track, then re-add in the desired order. Resets "date added". */
-async function replaceInOrder(uri: string, ordered: PlaylistItem[]): Promise<void> {
-   const api = Spicetify.Platform.PlaylistAPI;
-   const contents = await getContents(uri);
-
-   for (const batch of chunk(contents.map((item) => ({ uri: item.uri, uid: item.uid })), 100)) {
-      await api.remove(uri, batch);
-   }
-   for (const batch of chunk(ordered.map((item) => item.uri), 100)) {
-      await api.add(uri, batch, { after: 'end' });
-   }
-   if (typeof api.resync === 'function') await api.resync(uri);
 }
 
 /**
