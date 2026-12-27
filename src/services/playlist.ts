@@ -45,6 +45,15 @@ export async function getPlaylistName(uri: string): Promise<string> {
    }
 }
 
+/** Whether the playlist is the current user's own; false when that can't be determined. */
+export async function isOwned(uri: string): Promise<boolean> {
+   try {
+      return (await Spicetify.Platform.PlaylistAPI.getMetadata(uri))?.isOwnedBySelf === true;
+   } catch {
+      return false;
+   }
+}
+
 /** Whether the current user can modify (reorder) this playlist. */
 export async function canModify(uri: string): Promise<boolean> {
    try {
