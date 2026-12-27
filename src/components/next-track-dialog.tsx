@@ -38,13 +38,18 @@ type Phase =
    | { name: 'settings' }
    /** `percent` is null while the key + BPM are still being read (no progress to show yet). */
    | { name: 'busy'; percent: number | null }
-   | { name: 'results'; groups: Group[] };
+   | { name: 'results'; from: Track; groups: Group[] };
 
 const GROUP_TITLES: Record<NextTrackGroupId, string> = {
    best: 'Best matches',
    changeKey: 'Change key',
    surprise: 'Surprise me',
 };
+
+/** "124 BPM · 8A" */
+function tempoKeyLabel(track: Track): string {
+   return `${Math.round(track.bpm)} BPM · ${track.camelotKey}`;
+}
 
 function barsLabel(match: Match): string {
    const bars = match.transition?.overlap.durationBars;
@@ -67,12 +72,12 @@ function NextTrackDialog({ playlistUri, fromUid, fromLabel, mode, sources, onClo
    const find = async () => {
       setPhase({ name: 'busy', percent: null });
       try {
-         const { groups } = await prepareNextTrack(playlistUri, fromUid, source, preference, (done, total) => {
+         const { from, groups } = await prepareNextTrack(playlistUri, fromUid, source, preference, (done, total) => {
             if (!closed.current) setPhase({ name: 'busy', percent: total ? Math.round((done / total) * 100) : 0 });
          });
          if (closed.current) return;
          setChecked(new Set(groups.slice(0, 1).map((group) => group.matches[0].track.uid)));
-         setPhase({ name: 'results', groups });
+         setPhase({ name: 'results', from, groups });
       } catch (error) {
          if (closed.current) return;
          onClose();
@@ -91,7 +96,7 @@ function NextTrackDialog({ playlistUri, fromUid, fromLabel, mode, sources, onClo
    }
 
    if (phase.name === 'results') {
-      const { groups } = phase;
+      const { from, groups } = phase;
       const matches = groups.flatMap((group) => group.matches);
       const picks = matches.filter((match) => checked.has(match.track.uid));
       return (
@@ -100,8 +105,8 @@ function NextTrackDialog({ playlistUri, fromUid, fromLabel, mode, sources, onClo
             title="Find next track"
             description={
                matches.length === 0
-                  ? `No track ${mode === 'below' ? 'below' : 'in that playlist'} blends well with this one.`
-                  : `Tracks that mix well after ${fromLabel}. The topmost ticked track goes right after it; the others follow in the order that mixes best.`
+                  ? `No track ${mode === 'below' ? 'below' : 'in that playlist'} blends well with ${fromLabel} (${tempoKeyLabel(from)}).`
+                  : `Tracks that mix well after ${fromLabel} (${tempoKeyLabel(from)}). The topmost ticked track goes right after it; the others follow in the order that mixes best.`
             }
             initialFocus="input:checked"
             onClose={onClose}
@@ -137,7 +142,7 @@ function NextTrackDialog({ playlistUri, fromUid, fromLabel, mode, sources, onClo
                                  <span className="mix-tools-option-text">
                                     <span className="mix-tools-option-label">{trackLabel(match.track)}</span>
                                     <span className="mix-tools-option-sub">
-                                       {`${Math.round(match.track.bpm)} BPM · ${match.track.camelotKey} · ${barsLabel(match)}`}
+                                       {`${tempoKeyLabel(match.track)} · ${barsLabel(match)}`}
                                     </span>
                                  </span>
                               </label>
